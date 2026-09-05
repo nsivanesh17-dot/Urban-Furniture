@@ -47,10 +47,13 @@ export default function Sidebar({ onClose }) {
   if (isContact) {
     return (
       <nav className="flex flex-col h-full">
-        <div className="px-4 py-5 border-b border-gray-200 dark:border-gray-800">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-primary-600 flex items-center justify-center text-white font-bold text-sm">UF</div>
-            <span className="text-sm font-bold text-gray-900 dark:text-gray-100">{LOGO_TEXT}</span>
+        <div className="px-4 py-4 border-b border-gray-200 dark:border-gray-800">
+          <div className="flex items-center gap-3">
+            <img src="/logo.png" alt="Urban Furniture" className="w-10 h-10 rounded-full object-contain bg-white shadow-sm border border-gray-200 dark:border-gray-700 flex-shrink-0" />
+            <div>
+              <span className="text-sm font-bold text-gray-900 dark:text-gray-100 block">{LOGO_TEXT}</span>
+              <span className="text-xs text-gray-400 block">Customer Portal</span>
+            </div>
           </div>
         </div>
         <div className="flex-1 overflow-y-auto p-3">
@@ -63,12 +66,12 @@ export default function Sidebar({ onClose }) {
   return (
     <nav className="flex flex-col h-full">
       {/* Logo */}
-      <div className="px-4 py-5 border-b border-gray-200 dark:border-gray-800">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-primary-600 flex items-center justify-center text-white font-bold text-sm flex-shrink-0">UF</div>
+      <div className="px-4 py-4 border-b border-gray-200 dark:border-gray-800">
+        <div className="flex items-center gap-3">
+          <img src="/logo.png" alt="Urban Furniture" className="w-10 h-10 rounded-full object-contain bg-white shadow-sm border border-gray-200 dark:border-gray-700 flex-shrink-0" />
           <div>
             <p className="text-sm font-bold text-gray-900 dark:text-gray-100 leading-none">{LOGO_TEXT}</p>
-            <p className="text-xs text-gray-400 dark:text-gray-600">Accounting</p>
+            <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">Accounting System</p>
           </div>
         </div>
       </div>

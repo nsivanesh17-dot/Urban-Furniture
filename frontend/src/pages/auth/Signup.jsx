@@ -42,11 +42,11 @@ export default function Signup() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-50 via-gray-100 to-indigo-50 dark:from-gray-950 dark:via-gray-900 dark:to-indigo-950 px-4 py-10">
       <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-primary-600 shadow-lg shadow-primary-600/30 mb-4">
-            <span className="text-white font-bold text-xl">UF</span>
+        <div className="text-center mb-6">
+          <div className="inline-flex items-center justify-center w-24 h-24 rounded-full bg-white dark:bg-gray-800 shadow-xl border border-gray-100 dark:border-gray-800 p-1 mb-3">
+            <img src="/logo.png" alt="Urban Furniture" className="w-full h-full object-contain rounded-full" />
           </div>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Create Account</h1>
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 tracking-tight">Create Account</h1>
           <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">Sign up for Urban Furniture</p>
         </div>
 
