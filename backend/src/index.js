@@ -79,10 +79,8 @@ initDatabase()
     app.listen(PORT, () => {
       console.log(`🚀 Urban Furniture Backend API running on http://localhost:${PORT}`);
       console.log(`📑 Health check: http://localhost:${PORT}/health`);
-      console.log(`🐘 Connected to PostgreSQL (urban_furniture_db)`);
     });
   })
   .catch((err) => {
-    console.error('Failed to initialize PostgreSQL:', err);
-    process.exit(1);
+    console.error('Failed to initialize database:', err);
   });

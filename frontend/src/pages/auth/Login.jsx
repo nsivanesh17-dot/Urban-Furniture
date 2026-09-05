@@ -20,7 +20,7 @@ export default function Login() {
       const { token, user } = res.data.data;
       login(token, user);
       toast.success(`Welcome, ${user.name}!`);
-      navigate(user.role === 'contact' ? '/portal' : '/dashboard');
+      navigate(user.role === 'contact' || user.role === 'user' ? '/portal' : '/dashboard');
     } catch (err) {
       const msg = err.response?.data?.error?.message ?? 'Invalid Login Id or Password';
       setError('root', { message: msg });

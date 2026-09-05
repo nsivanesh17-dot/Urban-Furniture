@@ -37,7 +37,7 @@ import BudgetReport from './pages/reports/BudgetReport';
 import Portal from './pages/portal/Portal';
 
 const STAFF = ['admin', 'accountant'];
-const ALL   = ['admin', 'accountant', 'contact'];
+const ALL   = ['admin', 'accountant', 'contact', 'user'];
 
 export default function App() {
   return (
@@ -110,7 +110,7 @@ export default function App() {
         <Route path="/reports/budget"        element={<ProtectedRoute roles={STAFF}><BudgetReport /></ProtectedRoute>} />
 
         {/* Portal */}
-        <Route path="/portal" element={<ProtectedRoute roles={['contact']}><Portal /></ProtectedRoute>} />
+        <Route path="/portal" element={<ProtectedRoute roles={['contact', 'user']}><Portal /></ProtectedRoute>} />
       </Route>
 
       {/* Catch-all */}

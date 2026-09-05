@@ -6,8 +6,8 @@ export default function ProtectedRoute({ children, roles }) {
   const { token, user } = useAuth();
   if (!token) return <Navigate to="/login" replace />;
   if (roles && !roles.includes(user?.role)) {
-    // Contact users redirect to their portal
-    if (user?.role === 'contact') return <Navigate to="/portal" replace />;
+    // Contact/User users redirect to their portal
+    if (user?.role === 'contact' || user?.role === 'user') return <Navigate to="/portal" replace />;
     return <Navigate to="/dashboard" replace />;
   }
   return children;

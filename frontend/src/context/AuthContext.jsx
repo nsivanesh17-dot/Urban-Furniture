@@ -24,7 +24,7 @@ export function AuthProvider({ children }) {
 
   const isAdmin      = user?.role === 'admin';
   const isAccountant = user?.role === 'accountant' || user?.role === 'admin';
-  const isContact    = user?.role === 'contact';
+  const isContact    = user?.role === 'contact' || user?.role === 'user';
 
   return (
     <AuthContext.Provider value={{ user, token, login, logout, isAdmin, isAccountant, isContact }}>

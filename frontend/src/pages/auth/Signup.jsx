@@ -5,20 +5,30 @@ import { signup as signupApi } from '../../api/auth';
 import { Eye, EyeOff, UserPlus } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-const PWD_RE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*[^a-zA-Z0-9]).{9,}$/;
+const PWD_RE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*[^a-zA-Z0-9]).{8,}$/;
 
 export default function Signup() {
   const navigate = useNavigate();
   const [showPwd, setShowPwd] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
-  const { register, handleSubmit, watch, formState: { errors }, setError } = useForm();
+  const { register, handleSubmit, watch, formState: { errors }, setError } = useForm({
+    defaultValues: {
+      role: 'user'
+    }
+  });
   const pwd = watch('password', '');
 
   const onSubmit = async (values) => {
     setLoading(true);
     try {
-      await signupApi({ name: values.name, login_id: values.login_id, email: values.email, password: values.password });
+      await signupApi({
+        name: values.name,
+        login_id: values.login_id,
+        email: values.email,
+        password: values.password,
+        role: values.role || 'user'
+      });
       toast.success('Account created! Please sign in.');
       navigate('/login');
     } catch (err) {
@@ -37,7 +47,7 @@ export default function Signup() {
             <span className="text-white font-bold text-xl">UF</span>
           </div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Create Account</h1>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">Sign up as an invoicing user</p>
+          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">Sign up for Urban Furniture</p>
         </div>
 
         <div className="card p-8">
@@ -59,11 +69,11 @@ export default function Signup() {
             {/* Login ID */}
             <div>
               <label className="label" htmlFor="login_id">Login ID <span className="text-red-500">*</span></label>
-              <input id="login_id" className={`input ${errors.login_id ? 'input-error' : ''}`} placeholder="6–12 characters"
+              <input id="login_id" className={`input ${errors.login_id ? 'input-error' : ''}`} placeholder="6–20 characters"
                 {...register('login_id', {
                   required: 'Login ID required',
                   minLength: { value: 6, message: 'Minimum 6 characters' },
-                  maxLength: { value: 12, message: 'Maximum 12 characters' },
+                  maxLength: { value: 30, message: 'Maximum 30 characters' },
                 })} />
               {errors.login_id && <p className="mt-1 text-xs text-red-500">{errors.login_id.message}</p>}
             </div>
@@ -74,6 +84,31 @@ export default function Signup() {
               <input id="email" type="email" className={`input ${errors.email ? 'input-error' : ''}`} placeholder="email@example.com"
                 {...register('email', { required: 'Email required', pattern: { value: /\S+@\S+\.\S+/, message: 'Invalid email' } })} />
               {errors.email && <p className="mt-1 text-xs text-red-500">{errors.email.message}</p>}
+            </div>
+
+            {/* Role Selection */}
+            <div>
+              <label className="label">Role <span className="text-red-500">*</span></label>
+              <div className="flex items-center space-x-6 mt-1.5 p-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-800/40">
+                <label className="inline-flex items-center space-x-2.5 cursor-pointer text-sm font-medium text-gray-700 dark:text-gray-200">
+                  <input
+                    type="radio"
+                    value="user"
+                    className="w-4 h-4 text-primary-600 focus:ring-primary-500 border-gray-300 dark:border-gray-600 cursor-pointer"
+                    {...register('role')}
+                  />
+                  <span>User</span>
+                </label>
+                <label className="inline-flex items-center space-x-2.5 cursor-pointer text-sm font-medium text-gray-700 dark:text-gray-200">
+                  <input
+                    type="radio"
+                    value="admin"
+                    className="w-4 h-4 text-primary-600 focus:ring-primary-500 border-gray-300 dark:border-gray-600 cursor-pointer"
+                    {...register('role')}
+                  />
+                  <span>Administrator</span>
+                </label>
+              </div>
             </div>
 
             {/* Password */}
@@ -112,10 +147,16 @@ export default function Signup() {
               {errors.confirm_password && <p className="mt-1 text-xs text-red-500">{errors.confirm_password.message}</p>}
             </div>
 
-            <button type="submit" className="btn-primary w-full justify-center py-2.5" disabled={loading} id="signup-btn">
-              <UserPlus size={16} />
-              {loading ? 'Creating account...' : 'Create Account'}
-            </button>
+            {/* Actions: Create and Cancel */}
+            <div className="flex items-center gap-3 pt-2">
+              <button type="submit" className="btn-primary flex-1 justify-center py-2.5" disabled={loading} id="signup-btn">
+                <UserPlus size={16} />
+                {loading ? 'Creating account...' : 'Create'}
+              </button>
+              <Link to="/login" className="btn-secondary flex-1 justify-center py-2.5 text-center">
+                Cancel
+              </Link>
+            </div>
           </form>
 
           <p className="mt-5 text-center text-sm text-gray-500 dark:text-gray-400">

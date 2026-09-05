@@ -7,7 +7,7 @@ const { JWT_SECRET } = require('../middleware/auth');
 const router = express.Router();
 
 router.post('/signup', async (req, res) => {
-  const { name, login_id, email, password } = req.body;
+  const { name, login_id, email, password, role } = req.body;
 
   if (!name || !login_id || !email || !password) {
     return res.status(400).json({
@@ -27,9 +27,12 @@ router.post('/signup', async (req, res) => {
       });
     }
 
+    // Role mapping: if Administrator is chosen -> 'admin'; if User is chosen -> 'user'
+    const assignedRole = (role && role.toLowerCase().includes('admin')) ? 'admin' : 'user';
+
     const insertRes = await pool.query(
       'INSERT INTO users (name, login_id, email, password, role, contact_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, name, login_id, email, role',
-      [name, login_id, email, password, 'admin', null]
+      [name, login_id, email, password, assignedRole, null]
     );
 
     const newUser = insertRes.rows[0];
