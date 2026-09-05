@@ -11,7 +11,7 @@ export default function Login() {
   const navigate = useNavigate();
   const [showPwd, setShowPwd] = useState(false);
   const [loading, setLoading] = useState(false);
-  const { register, handleSubmit, formState: { errors }, setError } = useForm();
+  const { register, handleSubmit, setValue, formState: { errors }, setError } = useForm();
 
   const onSubmit = async (values) => {
     setLoading(true);
@@ -98,6 +98,48 @@ export default function Login() {
             <Link to="/signup" className="text-primary-600 dark:text-primary-400 hover:underline">
               Sign Up
             </Link>
+          </div>
+
+          {/* Quick Demo Credentials */}
+          <div className="mt-6 pt-4 border-t border-gray-100 dark:border-gray-800 text-center">
+            <span className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider block mb-2">
+              Quick Test Credentials (Click to fill)
+            </span>
+            <div className="flex items-center justify-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  setValue('login_id', 'admin', { shouldValidate: true });
+                  setValue('password', 'admin', { shouldValidate: true });
+                }}
+                className="px-2.5 py-1 text-xs font-medium rounded-lg bg-purple-50 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-100 dark:hover:bg-purple-900/50 transition-colors cursor-pointer"
+                id="demo-admin-btn"
+              >
+                👑 Admin
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setValue('login_id', 'accountant', { shouldValidate: true });
+                  setValue('password', 'accountant', { shouldValidate: true });
+                }}
+                className="px-2.5 py-1 text-xs font-medium rounded-lg bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors cursor-pointer"
+                id="demo-accountant-btn"
+              >
+                📊 Accountant
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setValue('login_id', 'rahul@ex.com', { shouldValidate: true });
+                  setValue('password', 'portal123', { shouldValidate: true });
+                }}
+                className="px-2.5 py-1 text-xs font-medium rounded-lg bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors cursor-pointer"
+                id="demo-user-btn"
+              >
+                👤 User Portal
+              </button>
+            </div>
           </div>
         </div>
       </div>
