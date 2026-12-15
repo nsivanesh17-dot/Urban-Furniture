@@ -1,1 +1,0 @@
-// MasterList component placeholder.

@@ -1,1 +1,0 @@
-// Journals page placeholder.

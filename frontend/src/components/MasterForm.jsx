@@ -1,1 +1,0 @@
-// MasterForm component placeholder.

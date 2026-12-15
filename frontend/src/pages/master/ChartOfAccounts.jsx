@@ -1,1 +1,0 @@
-// ChartOfAccounts page placeholder.
