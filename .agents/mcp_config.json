@@ -7,7 +7,7 @@
         "npx",
         "-y",
         "@modelcontextprotocol/server-postgres",
-        "postgresql://postgres:thiru@localhost:5432/urban_furniture_db"
+        "postgresql://postgres:sujith%40123@localhost:5433/urban_furniture_db"
       ]
     }
   }

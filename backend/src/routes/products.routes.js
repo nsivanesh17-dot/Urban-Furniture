@@ -1,21 +1,26 @@
 // backend/src/routes/products.routes.js
 const express = require('express');
-const { pool } = require('../db');
+const mongoose = require('mongoose');
+const Product = require('../models/Product');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
 router.use(authenticateToken);
 
+function formatProduct(doc) {
+  const p = doc.toJSON();
+  return {
+    ...p,
+    sales_price: parseFloat(p.sales_price) || 0,
+    cost: parseFloat(p.cost) || 0
+  };
+}
+
 // GET /products
 router.get('/', async (req, res) => {
   try {
-    const result = await pool.query('SELECT * FROM products ORDER BY id ASC');
-    const prods = result.rows.map(p => ({
-      ...p,
-      sales_price: parseFloat(p.sales_price) || 0,
-      cost: parseFloat(p.cost) || 0
-    }));
-    res.json({ data: prods });
+    const products = await Product.find().sort({ _id: 1 });
+    res.json({ data: products.map(formatProduct) });
   } catch (err) {
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to fetch products' } });
   }
@@ -23,20 +28,16 @@ router.get('/', async (req, res) => {
 
 // GET /products/:id
 router.get('/:id', async (req, res) => {
-  const id = parseInt(req.params.id);
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Product not found' } });
+  }
   try {
-    const result = await pool.query('SELECT * FROM products WHERE id = $1', [id]);
-    if (result.rows.length === 0) {
+    const product = await Product.findById(id);
+    if (!product) {
       return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Product not found' } });
     }
-    const p = result.rows[0];
-    res.json({
-      data: {
-        ...p,
-        sales_price: parseFloat(p.sales_price) || 0,
-        cost: parseFloat(p.cost) || 0
-      }
-    });
+    res.json({ data: formatProduct(product) });
   } catch (err) {
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to fetch product' } });
   }
@@ -50,19 +51,14 @@ router.post('/', requireRole('admin'), async (req, res) => {
   }
 
   try {
-    const result = await pool.query(
-      `INSERT INTO products (name, type, sales_price, cost, category)
-       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-      [name, type, parseFloat(sales_price) || 0, parseFloat(cost) || 0, category]
-    );
-    const p = result.rows[0];
-    res.status(201).json({
-      data: {
-        ...p,
-        sales_price: parseFloat(p.sales_price) || 0,
-        cost: parseFloat(p.cost) || 0
-      }
+    const product = await Product.create({
+      name,
+      type,
+      sales_price: parseFloat(sales_price) || 0,
+      cost: parseFloat(cost) || 0,
+      category
     });
+    res.status(201).json({ data: formatProduct(product) });
   } catch (err) {
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to create product' } });
   }
@@ -70,38 +66,32 @@ router.post('/', requireRole('admin'), async (req, res) => {
 
 // PUT /products/:id
 router.put('/:id', requireRole('admin'), async (req, res) => {
-  const id = parseInt(req.params.id);
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Product not found' } });
+  }
+
   const { name, type, sales_price, cost, category } = req.body;
 
   try {
-    const existing = await pool.query('SELECT * FROM products WHERE id = $1', [id]);
-    if (existing.rows.length === 0) {
+    const cur = await Product.findById(id);
+    if (!cur) {
       return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Product not found' } });
     }
 
-    const cur = existing.rows[0];
-    const result = await pool.query(
-      `UPDATE products SET
-        name = $1, type = $2, sales_price = $3, cost = $4, category = $5
-       WHERE id = $6 RETURNING *`,
-      [
-        name !== undefined ? name : cur.name,
-        type !== undefined ? type : cur.type,
-        sales_price !== undefined ? parseFloat(sales_price) : cur.sales_price,
-        cost !== undefined ? parseFloat(cost) : cur.cost,
-        category !== undefined ? category : cur.category,
-        id
-      ]
+    const updated = await Product.findByIdAndUpdate(
+      id,
+      {
+        name: name !== undefined ? name : cur.name,
+        type: type !== undefined ? type : cur.type,
+        sales_price: sales_price !== undefined ? parseFloat(sales_price) : cur.sales_price,
+        cost: cost !== undefined ? parseFloat(cost) : cur.cost,
+        category: category !== undefined ? category : cur.category
+      },
+      { returnDocument: 'after', runValidators: true }
     );
 
-    const p = result.rows[0];
-    res.json({
-      data: {
-        ...p,
-        sales_price: parseFloat(p.sales_price) || 0,
-        cost: parseFloat(p.cost) || 0
-      }
-    });
+    res.json({ data: formatProduct(updated) });
   } catch (err) {
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to update product' } });
   }

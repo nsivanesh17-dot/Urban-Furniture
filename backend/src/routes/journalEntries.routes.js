@@ -1,49 +1,59 @@
 // backend/src/routes/journalEntries.routes.js
 const express = require('express');
-const { pool } = require('../db');
+const mongoose = require('mongoose');
+const JournalEntry = require('../models/JournalEntry');
+const JournalEntryLine = require('../models/JournalEntryLine');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
 router.use(authenticateToken);
 router.use(requireRole('admin'));
 
+function formatEntryLine(lineDoc) {
+  const l = lineDoc.toJSON ? lineDoc.toJSON() : lineDoc;
+  return {
+    ...l,
+    debit: parseFloat(l.debit) || 0,
+    credit: parseFloat(l.credit) || 0
+  };
+}
+
 // GET /journal-entries
 router.get('/', async (req, res) => {
   const { journal_id, document_id } = req.query;
 
   try {
-    let query = 'SELECT * FROM journal_entries WHERE 1=1';
-    const params = [];
-
+    const filter = {};
     if (journal_id) {
-      params.push(parseInt(journal_id));
-      query += ` AND journal_id = $${params.length}`;
+      if (!mongoose.Types.ObjectId.isValid(journal_id)) return res.json({ data: [] });
+      filter.journal_id = journal_id;
     }
     if (document_id) {
-      params.push(parseInt(document_id));
-      query += ` AND document_id = $${params.length}`;
+      if (!mongoose.Types.ObjectId.isValid(document_id)) return res.json({ data: [] });
+      filter.document_id = document_id;
     }
 
-    query += ' ORDER BY id DESC';
-    const result = await pool.query(query, params);
+    const entries = await JournalEntry.find(filter).sort({ _id: -1 });
+    const entryIds = entries.map((e) => e._id);
 
-    const entryIds = result.rows.map(r => r.id);
-    let allLines = [];
-    if (entryIds.length > 0) {
-      const linesRes = await pool.query('SELECT * FROM journal_entry_lines WHERE journal_entry_id = ANY($1::int[]) ORDER BY id ASC', [entryIds]);
-      allLines = linesRes.rows;
+    const allLines =
+      entryIds.length > 0
+        ? await JournalEntryLine.find({ journal_entry_id: { $in: entryIds } }).sort({ _id: 1 })
+        : [];
+
+    const linesByEntry = new Map();
+    for (const line of allLines) {
+      const key = line.journal_entry_id.toString();
+      if (!linesByEntry.has(key)) linesByEntry.set(key, []);
+      linesByEntry.get(key).push(formatEntryLine(line));
     }
 
-    const entries = result.rows.map(entry => ({
-      ...entry,
-      lines: allLines.filter(l => l.journal_entry_id === entry.id).map(l => ({
-        ...l,
-        debit: parseFloat(l.debit) || 0,
-        credit: parseFloat(l.credit) || 0
-      }))
+    const result = entries.map((entry) => ({
+      ...entry.toJSON(),
+      lines: linesByEntry.get(entry._id.toString()) || []
     }));
 
-    res.json({ data: entries });
+    res.json({ data: result });
   } catch (err) {
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to fetch journal entries' } });
   }
@@ -51,24 +61,23 @@ router.get('/', async (req, res) => {
 
 // GET /journal-entries/:id
 router.get('/:id', async (req, res) => {
-  const id = parseInt(req.params.id);
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Journal entry not found' } });
+  }
+
   try {
-    const entryRes = await pool.query('SELECT * FROM journal_entries WHERE id = $1', [id]);
-    if (entryRes.rows.length === 0) {
+    const entry = await JournalEntry.findById(id);
+    if (!entry) {
       return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Journal entry not found' } });
     }
 
-    const entry = entryRes.rows[0];
-    const linesRes = await pool.query('SELECT * FROM journal_entry_lines WHERE journal_entry_id = $1 ORDER BY id ASC', [id]);
+    const lines = await JournalEntryLine.find({ journal_entry_id: entry._id }).sort({ _id: 1 });
 
     res.json({
       data: {
-        ...entry,
-        lines: linesRes.rows.map(l => ({
-          ...l,
-          debit: parseFloat(l.debit) || 0,
-          credit: parseFloat(l.credit) || 0
-        }))
+        ...entry.toJSON(),
+        lines: lines.map(formatEntryLine)
       }
     });
   } catch (err) {

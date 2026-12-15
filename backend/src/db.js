@@ -1,243 +1,145 @@
 // backend/src/db.js
-const { Pool: PgPool } = require('pg');
-const { newDb } = require('pg-mem');
+const mongoose = require('mongoose');
 require('dotenv').config();
 
-const connectionString = process.env.DATABASE_URL || 'postgresql://postgres:thiru@localhost:5432/urban_furniture_db';
+const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/urban_furniture_db';
 
-let internalPool = null;
+let transactionWarned = false;
 
-// Proxy pool so all route imports (const { pool } = require('../db')) call the active pool
-const pool = {
-  query: (...args) => {
-    if (!internalPool) throw new Error('Database pool not initialized yet');
-    return internalPool.query(...args);
-  },
-  connect: (...args) => {
-    if (!internalPool) throw new Error('Database pool not initialized yet');
-    return internalPool.connect(...args);
-  },
-  on: (...args) => {
-    if (internalPool && internalPool.on) internalPool.on(...args);
-  }
-};
+mongoose.connection.on('error', (err) => {
+  console.error('❌ MongoDB connection error:', err.message);
+});
 
-async function createSchemaAndSeed(client) {
-  await client.query(`
-    CREATE TABLE IF NOT EXISTS users (
-      id SERIAL PRIMARY KEY,
-      name VARCHAR(255) NOT NULL,
-      login_id VARCHAR(100) UNIQUE NOT NULL,
-      email VARCHAR(255) UNIQUE NOT NULL,
-      password VARCHAR(255) NOT NULL,
-      role VARCHAR(50) DEFAULT 'admin',
-      contact_id INT,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    );
+mongoose.connection.on('disconnected', () => {
+  console.warn('⚠️ MongoDB disconnected.');
+});
 
-    CREATE TABLE IF NOT EXISTS contacts (
-      id SERIAL PRIMARY KEY,
-      name VARCHAR(255) NOT NULL,
-      type VARCHAR(50) DEFAULT 'customer',
-      email VARCHAR(255),
-      mobile VARCHAR(50),
-      city VARCHAR(100),
-      state VARCHAR(100),
-      pincode VARCHAR(20),
-      image_url TEXT,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    );
+/**
+ * Ensures default Chart of Accounts, Journals, and Users exist on first startup.
+ */
+async function ensureDefaultData() {
+  const Account = require('./models/Account');
+  const Journal = require('./models/Journal');
+  const User = require('./models/User');
 
-    CREATE TABLE IF NOT EXISTS products (
-      id SERIAL PRIMARY KEY,
-      name VARCHAR(255) NOT NULL,
-      type VARCHAR(50) DEFAULT 'goods',
-      sales_price NUMERIC(12, 2) DEFAULT 0.00,
-      cost NUMERIC(12, 2) DEFAULT 0.00,
-      category VARCHAR(100),
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS accounts (
-      id SERIAL PRIMARY KEY,
-      name VARCHAR(255) NOT NULL,
-      type VARCHAR(50) NOT NULL,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS journals (
-      id SERIAL PRIMARY KEY,
-      name VARCHAR(255) NOT NULL,
-      type VARCHAR(50) NOT NULL,
-      default_account_id INT,
-      default_account_name VARCHAR(255),
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS analytic_accounts (
-      id SERIAL PRIMARY KEY,
-      name VARCHAR(255) NOT NULL,
-      type VARCHAR(50) DEFAULT 'expense',
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS budgets (
-      id SERIAL PRIMARY KEY,
-      name VARCHAR(255) NOT NULL,
-      start_date VARCHAR(50) NOT NULL,
-      end_date VARCHAR(50) NOT NULL,
-      analytic_account_id INT NOT NULL,
-      analytic_account_name VARCHAR(255),
-      type VARCHAR(50) DEFAULT 'expense',
-      responsible VARCHAR(255),
-      committed_amount NUMERIC(12, 2) DEFAULT 0.00,
-      status VARCHAR(50) DEFAULT 'draft',
-      revision_of_id INT,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS documents (
-      id SERIAL PRIMARY KEY,
-      doc_type VARCHAR(50) NOT NULL,
-      number VARCHAR(100) UNIQUE NOT NULL,
-      contact_id INT NOT NULL,
-      contact_name VARCHAR(255),
-      source_document_id INT,
-      source_document_number VARCHAR(100),
-      doc_date VARCHAR(50) NOT NULL,
-      due_date VARCHAR(50) NOT NULL,
-      reference VARCHAR(255),
-      status VARCHAR(50) DEFAULT 'draft',
-      total NUMERIC(12, 2) DEFAULT 0.00,
-      amount_paid NUMERIC(12, 2) DEFAULT 0.00,
-      amount_due NUMERIC(12, 2) DEFAULT 0.00,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS document_lines (
-      id SERIAL PRIMARY KEY,
-      document_id INT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-      product_id INT,
-      product_name VARCHAR(255),
-      analytic_account_id INT,
-      analytic_account_name VARCHAR(255),
-      qty NUMERIC(10, 2) DEFAULT 1.00,
-      unit_price NUMERIC(12, 2) DEFAULT 0.00,
-      line_total NUMERIC(12, 2) DEFAULT 0.00
-    );
-
-    CREATE TABLE IF NOT EXISTS payments (
-      id SERIAL PRIMARY KEY,
-      document_id INT NOT NULL,
-      direction VARCHAR(50) DEFAULT 'send',
-      amount NUMERIC(12, 2) DEFAULT 0.00,
-      pay_date VARCHAR(50) NOT NULL,
-      method VARCHAR(50) DEFAULT 'bank',
-      note TEXT,
-      journal_entry_id INT,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS journal_entries (
-      id SERIAL PRIMARY KEY,
-      journal_id INT NOT NULL,
-      journal_name VARCHAR(255),
-      document_id INT,
-      entry_date VARCHAR(50) NOT NULL,
-      reference VARCHAR(255),
-      status VARCHAR(50) DEFAULT 'posted',
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS journal_entry_lines (
-      id SERIAL PRIMARY KEY,
-      journal_entry_id INT NOT NULL REFERENCES journal_entries(id) ON DELETE CASCADE,
-      account_id INT NOT NULL,
-      account_name VARCHAR(255),
-      contact_id INT,
-      debit NUMERIC(12, 2) DEFAULT 0.00,
-      credit NUMERIC(12, 2) DEFAULT 0.00
-    );
-  `);
-
-  // Ensure default accounts exist
-  const coaCount = await client.query('SELECT COUNT(*) FROM accounts');
-  if (parseInt(coaCount.rows[0].count, 10) === 0) {
-    await client.query(`
-      INSERT INTO accounts (id, name, type) VALUES
-      (1, 'Sale Income A/c', 'income'),
-      (2, 'Purchase Expense A/c', 'expense'),
-      (3, 'Debtors A/c', 'asset'),
-      (4, 'Creditors A/c', 'liability'),
-      (5, 'Bank A/c', 'asset'),
-      (6, 'Cash A/c', 'asset'),
-      (7, 'Capital A/c', 'capital');
-    `);
+  const accountCount = await Account.countDocuments();
+  let accountMap = {};
+  if (accountCount === 0) {
+    const createdAccounts = await Account.insertMany([
+      { name: 'Sale Income A/c', type: 'income' },
+      { name: 'Purchase Expense A/c', type: 'expense' },
+      { name: 'Debtors A/c', type: 'asset' },
+      { name: 'Creditors A/c', type: 'liability' },
+      { name: 'Bank A/c', type: 'asset' },
+      { name: 'Cash A/c', type: 'asset' },
+      { name: 'Capital A/c', type: 'capital' }
+    ]);
+    for (const acc of createdAccounts) {
+      accountMap[acc.name] = acc;
+    }
+  } else {
+    const existingAccounts = await Account.find();
+    for (const acc of existingAccounts) {
+      accountMap[acc.name] = acc;
+    }
   }
 
-  // Ensure default journals exist
-  const journalsCount = await client.query('SELECT COUNT(*) FROM journals');
-  if (parseInt(journalsCount.rows[0].count, 10) === 0) {
-    await client.query(`
-      INSERT INTO journals (id, name, type, default_account_id, default_account_name) VALUES
-      (1, 'Sales', 'sales', 1, 'Sale Income A/c'),
-      (2, 'Purchase', 'purchase', 2, 'Purchase Expense A/c'),
-      (3, 'Bank', 'bank', 5, 'Bank A/c'),
-      (4, 'Cash', 'cash', 6, 'Cash A/c');
-    `);
+  const journalCount = await Journal.countDocuments();
+  if (journalCount === 0) {
+    const salesAcc = accountMap['Sale Income A/c'];
+    const purchaseAcc = accountMap['Purchase Expense A/c'];
+    const bankAcc = accountMap['Bank A/c'];
+    const cashAcc = accountMap['Cash A/c'];
+
+    await Journal.insertMany([
+      {
+        name: 'Sales',
+        type: 'sales',
+        default_account_id: salesAcc ? salesAcc._id : null,
+        default_account_name: salesAcc ? salesAcc.name : 'Sale Income A/c'
+      },
+      {
+        name: 'Purchase',
+        type: 'purchase',
+        default_account_id: purchaseAcc ? purchaseAcc._id : null,
+        default_account_name: purchaseAcc ? purchaseAcc.name : 'Purchase Expense A/c'
+      },
+      {
+        name: 'Bank',
+        type: 'bank',
+        default_account_id: bankAcc ? bankAcc._id : null,
+        default_account_name: bankAcc ? bankAcc.name : 'Bank A/c'
+      },
+      {
+        name: 'Cash',
+        type: 'cash',
+        default_account_id: cashAcc ? cashAcc._id : null,
+        default_account_name: cashAcc ? cashAcc.name : 'Cash A/c'
+      }
+    ]);
   }
 
-  // Ensure default users exist for immediate sign-in
-  const usersCount = await client.query('SELECT COUNT(*) FROM users');
-  if (parseInt(usersCount.rows[0].count, 10) === 0) {
-    await client.query(`
-      INSERT INTO users (name, login_id, email, password, role) VALUES
-      ('Admin User', 'admin', 'admin@urbanfurniture.com', 'admin', 'admin'),
-      ('Priya Shah', 'priya123', 'priya@ex.com', 'Str0ng!Pass', 'admin'),
-      ('Accountant', 'accountant', 'accountant@urbanfurniture.com', 'accountant', 'admin'),
-      ('Rahul Sharma', 'rahul@ex.com', 'rahul@ex.com', 'portal123', 'user');
-    `);
+  const userCount = await User.countDocuments();
+  if (userCount === 0) {
+    await User.insertMany([
+      { name: 'Admin User', login_id: 'admin', email: 'admin@urbanfurniture.com', password: 'admin', role: 'admin' },
+      { name: 'Priya Shah', login_id: 'priya123', email: 'priya@ex.com', password: 'Str0ng!Pass', role: 'admin' },
+      { name: 'Accountant', login_id: 'accountant', email: 'accountant@urbanfurniture.com', password: 'accountant', role: 'admin' },
+      { name: 'Rahul Sharma', login_id: 'rahul@ex.com', email: 'rahul@ex.com', password: 'portal123', role: 'user' }
+    ]);
   }
 }
 
+/**
+ * Connects to MongoDB using Mongoose and seeds required default records.
+ */
 async function initDatabase() {
-  // First attempt: Connect to external PostgreSQL
   try {
-    const pgPool = new PgPool({
-      connectionString,
-      connectionTimeoutMillis: 2000
+    console.log('🍃 Connecting to MongoDB...');
+    await mongoose.connect(MONGODB_URI, {
+      dbName: 'urban_furniture_db',
+      serverSelectionTimeoutMS: 5000
     });
-    const client = await pgPool.connect();
-    console.log('🐘 Connecting to external PostgreSQL...');
-    await createSchemaAndSeed(client);
-    client.release();
-    internalPool = pgPool;
-    console.log('✅ Connected to external PostgreSQL database.');
-    return;
+    console.log('✅ Connected to MongoDB (urban_furniture_db).');
+    await ensureDefaultData();
   } catch (err) {
-    console.warn(`⚠️ External PostgreSQL unavailable (${err.message}). Using high-performance in-memory PostgreSQL engine.`);
+    console.error('❌ Failed to connect to MongoDB:', err.message);
+    throw err;
   }
+}
 
-  // Fallback: in-memory pg-mem database
-  const db = newDb();
-  // Register PostgreSQL functions used by queries
-  db.public.registerFunction({
-    name: 'setval',
-    args: [db.public.getType('text'), db.public.getType('integer')],
-    returns: db.public.getType('integer'),
-    implementation: (seq, val) => val,
-  });
-
-  const { Pool: MemPool } = db.adapters.createPg();
-  const memPool = new MemPool();
-  const client = await memPool.connect();
-  await createSchemaAndSeed(client);
-  client.release();
-  internalPool = memPool;
-  console.log('✅ In-memory PostgreSQL engine ready.');
+/**
+ * Runs a callback inside a MongoDB transaction when supported (replica set / Atlas).
+ * Falls back to non-transactional execution on standalone MongoDB instances.
+ */
+async function runInTransaction(work) {
+  const session = await mongoose.startSession();
+  try {
+    let result;
+    await session.withTransaction(async () => {
+      result = await work(session);
+    });
+    return result;
+  } catch (err) {
+    const isStandaloneError =
+      err.code === 20 ||
+      (err.message && err.message.includes('Transaction numbers are only allowed on a replica set member'));
+    if (isStandaloneError) {
+      if (!transactionWarned) {
+        console.warn('⚠️ MongoDB standalone instance detected; executing multi-write operation without replica-set transaction.');
+        transactionWarned = true;
+      }
+      return await work(null);
+    }
+    throw err;
+  } finally {
+    await session.endSession();
+  }
 }
 
 module.exports = {
-  pool,
-  initDatabase
+  mongoose,
+  initDatabase,
+  ensureDefaultData,
+  runInTransaction
 };

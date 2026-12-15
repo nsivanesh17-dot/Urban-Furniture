@@ -1,6 +1,9 @@
 // backend/src/routes/payments.routes.js
 const express = require('express');
-const { pool } = require('../db');
+const mongoose = require('mongoose');
+const { runInTransaction } = require('../db');
+const Payment = require('../models/Payment');
+const Document = require('../models/Document');
 const { authenticateToken } = require('../middleware/auth');
 const { postPaymentEntry } = require('../services/postingEngine');
 
@@ -11,19 +14,24 @@ router.use(authenticateToken);
 router.get('/', async (req, res) => {
   const { document_id } = req.query;
   try {
-    let query = 'SELECT * FROM payments';
-    const params = [];
+    const filter = {};
     if (document_id) {
-      query += ' WHERE document_id = $1';
-      params.push(parseInt(document_id));
+      if (!mongoose.Types.ObjectId.isValid(document_id)) {
+        return res.json({ data: [] });
+      }
+      filter.document_id = document_id;
     }
-    query += ' ORDER BY id DESC';
-    const result = await pool.query(query, params);
-    const payments = result.rows.map(p => ({
-      ...p,
-      amount: parseFloat(p.amount) || 0
-    }));
-    res.json({ data: payments });
+
+    const payments = await Payment.find(filter).sort({ _id: -1 });
+    res.json({
+      data: payments.map((p) => {
+        const obj = p.toJSON();
+        return {
+          ...obj,
+          amount: parseFloat(obj.amount) || 0
+        };
+      })
+    });
   } catch (err) {
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to fetch payments' } });
   }
@@ -36,85 +44,98 @@ router.post('/', async (req, res) => {
   if (!document_id || amount === undefined) {
     return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Document ID and amount are required' } });
   }
+  if (!mongoose.Types.ObjectId.isValid(document_id)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Document not found' } });
+  }
 
   const payAmount = parseFloat(amount);
-  if (payAmount <= 0) {
+  if (isNaN(payAmount) || payAmount <= 0) {
     return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Payment amount must be greater than 0' } });
   }
 
-  const client = await pool.connect();
   try {
-    await client.query('BEGIN');
+    const outcome = await runInTransaction(async (session) => {
+      const opts = session ? { session } : {};
+      const docQuery = Document.findById(document_id);
+      if (session) docQuery.session(session);
+      const doc = await docQuery;
 
-    const docRes = await client.query('SELECT * FROM documents WHERE id = $1', [parseInt(document_id)]);
-    if (docRes.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Document not found' } });
-    }
-
-    const doc = docRes.rows[0];
-    const total = parseFloat(doc.total) || 0;
-    const currentPaid = parseFloat(doc.amount_paid) || 0;
-    const currentDue = parseFloat(doc.amount_due) || 0;
-
-    if (req.user.role === 'contact') {
-      if (doc.contact_id !== req.user.contact_id || doc.doc_type !== 'CUSTOMER_INVOICE') {
-        await client.query('ROLLBACK');
-        return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Not authorized to pay this document' } });
+      if (!doc) {
+        return { status: 404, error: { code: 'NOT_FOUND', message: 'Document not found' } };
       }
-    }
 
-    if (payAmount > currentDue) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Amount exceeds amount due' } });
-    }
+      const total = parseFloat(doc.total) || 0;
+      const currentPaid = parseFloat(doc.amount_paid) || 0;
+      const currentDue = parseFloat(doc.amount_due) || 0;
 
-    const newPaid = currentPaid + payAmount;
-    let newDue = total - newPaid;
-    let newStatus = doc.status;
+      if (req.user.role === 'contact') {
+        const docContactId = doc.contact_id ? doc.contact_id.toString() : null;
+        if (docContactId !== req.user.contact_id || doc.doc_type !== 'CUSTOMER_INVOICE') {
+          return { status: 403, error: { code: 'FORBIDDEN', message: 'Not authorized to pay this document' } };
+        }
+      }
 
-    if (newDue <= 0.001) {
-      newStatus = 'paid';
-      newDue = 0;
-    } else {
-      newStatus = 'partially_paid';
-    }
+      if (payAmount > currentDue) {
+        return { status: 400, error: { code: 'VALIDATION_ERROR', message: 'Amount exceeds amount due' } };
+      }
 
-    await client.query(
-      'UPDATE documents SET amount_paid = $1, amount_due = $2, status = $3 WHERE id = $4',
-      [newPaid, newDue, newStatus, doc.id]
-    );
+      const newPaid = currentPaid + payAmount;
+      let newDue = total - newPaid;
+      let newStatus = doc.status;
 
-    const payInsert = await client.query(
-      `INSERT INTO payments (document_id, direction, amount, pay_date, method, note)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [doc.id, direction, payAmount, pay_date || new Date().toISOString().split('T')[0], method, note]
-    );
-    const newPayment = payInsert.rows[0];
+      if (newDue <= 0.001) {
+        newStatus = 'paid';
+        newDue = 0;
+      } else {
+        newStatus = 'partially_paid';
+      }
 
-    const journalEntry = await postPaymentEntry(newPayment, doc);
-    if (journalEntry) {
-      await client.query('UPDATE payments SET journal_entry_id = $1 WHERE id = $2', [journalEntry.id, newPayment.id]);
-      newPayment.journal_entry_id = journalEntry.id;
-    }
+      doc.amount_paid = newPaid;
+      doc.amount_due = newDue;
+      doc.status = newStatus;
+      await doc.save(opts);
 
-    await client.query('COMMIT');
+      const [newPayment] = await Payment.create(
+        [
+          {
+            document_id: doc._id,
+            direction,
+            amount: payAmount,
+            pay_date: pay_date || new Date().toISOString().split('T')[0],
+            method,
+            note
+          }
+        ],
+        opts
+      );
 
-    res.status(201).json({
-      data: {
-        id: newPayment.id,
-        document_id: doc.id,
-        amount: payAmount,
-        journal_entry_id: newPayment.journal_entry_id
-      },
-      document_status: newStatus
+      const journalEntry = await postPaymentEntry(newPayment, doc, session);
+      if (journalEntry) {
+        newPayment.journal_entry_id = journalEntry._id;
+        await newPayment.save(opts);
+      }
+
+      return {
+        status: 201,
+        body: {
+          data: {
+            id: newPayment._id.toString(),
+            document_id: doc._id.toString(),
+            amount: payAmount,
+            journal_entry_id: newPayment.journal_entry_id ? newPayment.journal_entry_id.toString() : null
+          },
+          document_status: newStatus
+        }
+      };
     });
+
+    if (outcome.error) {
+      return res.status(outcome.status).json({ error: outcome.error });
+    }
+    res.status(outcome.status).json(outcome.body);
   } catch (err) {
-    await client.query('ROLLBACK');
     console.error('Payment error:', err);
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to record payment' } });
-  } finally {
-    client.release();
   }
 });
 

@@ -1,6 +1,7 @@
 // backend/src/routes/coa.routes.js
 const express = require('express');
-const { pool } = require('../db');
+const mongoose = require('mongoose');
+const Account = require('../models/Account');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
@@ -9,8 +10,14 @@ router.use(authenticateToken);
 // GET /coa
 router.get('/', async (req, res) => {
   try {
-    const result = await pool.query('SELECT id, name, type FROM accounts ORDER BY id ASC');
-    res.json({ data: result.rows });
+    const accounts = await Account.find().sort({ _id: 1 });
+    res.json({
+      data: accounts.map((a) => ({
+        id: a._id.toString(),
+        name: a.name,
+        type: a.type
+      }))
+    });
   } catch (err) {
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to fetch accounts' } });
   }
@@ -25,15 +32,20 @@ router.post('/', requireRole('admin'), async (req, res) => {
 
   const validTypes = ['asset', 'liability', 'capital', 'income', 'expense'];
   if (!validTypes.includes(type)) {
-    return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: `Type must be one of: ${validTypes.join(', ')}` } });
+    return res.status(400).json({
+      error: { code: 'VALIDATION_ERROR', message: `Type must be one of: ${validTypes.join(', ')}` }
+    });
   }
 
   try {
-    const result = await pool.query(
-      'INSERT INTO accounts (name, type) VALUES ($1, $2) RETURNING id, name, type',
-      [name, type]
-    );
-    res.status(201).json({ data: result.rows[0] });
+    const acc = await Account.create({ name, type });
+    res.status(201).json({
+      data: {
+        id: acc._id.toString(),
+        name: acc.name,
+        type: acc.type
+      }
+    });
   } catch (err) {
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to create account' } });
   }
@@ -41,21 +53,35 @@ router.post('/', requireRole('admin'), async (req, res) => {
 
 // PUT /coa/:id
 router.put('/:id', requireRole('admin'), async (req, res) => {
-  const id = parseInt(req.params.id);
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Account not found' } });
+  }
+
   const { name, type } = req.body;
 
   try {
-    const existing = await pool.query('SELECT * FROM accounts WHERE id = $1', [id]);
-    if (existing.rows.length === 0) {
+    const cur = await Account.findById(id);
+    if (!cur) {
       return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Account not found' } });
     }
 
-    const cur = existing.rows[0];
-    const result = await pool.query(
-      'UPDATE accounts SET name = $1, type = $2 WHERE id = $3 RETURNING id, name, type',
-      [name || cur.name, type || cur.type, id]
+    const updated = await Account.findByIdAndUpdate(
+      id,
+      {
+        name: name || cur.name,
+        type: type || cur.type
+      },
+      { returnDocument: 'after', runValidators: true }
     );
-    res.json({ data: result.rows[0] });
+
+    res.json({
+      data: {
+        id: updated._id.toString(),
+        name: updated.name,
+        type: updated.type
+      }
+    });
   } catch (err) {
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to update account' } });
   }

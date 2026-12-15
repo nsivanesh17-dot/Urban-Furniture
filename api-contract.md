@@ -40,7 +40,7 @@ Roles: public. Always creates a `contact`... wait — per spec, signup creates a
 
 Request:
 ```json
-{ "name": "Priya Shah", "login_id": "priya123", "email": "priya@ex.com", "password": "Str0ng!Pass" }
+{ "name": "Priya Shah", "login_id": "priya123", "email": "priya@ex.com", "password": " " }
 ```
 Response `201`:
 ```json

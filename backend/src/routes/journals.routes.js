@@ -1,16 +1,28 @@
 // backend/src/routes/journals.routes.js
 const express = require('express');
-const { pool } = require('../db');
+const mongoose = require('mongoose');
+const Journal = require('../models/Journal');
+const Account = require('../models/Account');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
 router.use(authenticateToken);
 
+function formatJournal(j) {
+  return {
+    id: j._id.toString(),
+    name: j.name,
+    type: j.type,
+    default_account_id: j.default_account_id ? j.default_account_id.toString() : null,
+    default_account_name: j.default_account_name || null
+  };
+}
+
 // GET /journals
 router.get('/', async (req, res) => {
   try {
-    const result = await pool.query('SELECT id, name, type, default_account_id, default_account_name FROM journals ORDER BY id ASC');
-    res.json({ data: result.rows });
+    const journals = await Journal.find().sort({ _id: 1 });
+    res.json({ data: journals.map(formatJournal) });
   } catch (err) {
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to fetch journals' } });
   }
@@ -26,21 +38,23 @@ router.post('/', requireRole('admin'), async (req, res) => {
   try {
     let defaultAccName = null;
     let accId = null;
-    if (default_account_id) {
-      accId = parseInt(default_account_id);
-      const accRes = await pool.query('SELECT name FROM accounts WHERE id = $1', [accId]);
-      if (accRes.rows.length > 0) {
-        defaultAccName = accRes.rows[0].name;
+
+    if (default_account_id && mongoose.Types.ObjectId.isValid(default_account_id)) {
+      const acc = await Account.findById(default_account_id);
+      if (acc) {
+        accId = acc._id;
+        defaultAccName = acc.name;
       }
     }
 
-    const result = await pool.query(
-      `INSERT INTO journals (name, type, default_account_id, default_account_name)
-       VALUES ($1, $2, $3, $4) RETURNING id, name, type, default_account_id, default_account_name`,
-      [name, type, accId, defaultAccName]
-    );
+    const journal = await Journal.create({
+      name,
+      type,
+      default_account_id: accId,
+      default_account_name: defaultAccName
+    });
 
-    res.status(201).json({ data: result.rows[0] });
+    res.status(201).json({ data: formatJournal(journal) });
   } catch (err) {
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to create journal' } });
   }
@@ -48,37 +62,45 @@ router.post('/', requireRole('admin'), async (req, res) => {
 
 // PUT /journals/:id
 router.put('/:id', requireRole('admin'), async (req, res) => {
-  const id = parseInt(req.params.id);
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Journal not found' } });
+  }
+
   const { name, type, default_account_id } = req.body;
 
   try {
-    const existing = await pool.query('SELECT * FROM journals WHERE id = $1', [id]);
-    if (existing.rows.length === 0) {
+    const cur = await Journal.findById(id);
+    if (!cur) {
       return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Journal not found' } });
     }
 
-    const cur = existing.rows[0];
     let defaultAccName = cur.default_account_name;
     let accId = cur.default_account_id;
 
     if (default_account_id !== undefined) {
-      accId = parseInt(default_account_id) || null;
-      if (accId) {
-        const accRes = await pool.query('SELECT name FROM accounts WHERE id = $1', [accId]);
-        defaultAccName = accRes.rows.length > 0 ? accRes.rows[0].name : null;
+      if (default_account_id && mongoose.Types.ObjectId.isValid(default_account_id)) {
+        const acc = await Account.findById(default_account_id);
+        accId = acc ? acc._id : null;
+        defaultAccName = acc ? acc.name : null;
       } else {
+        accId = null;
         defaultAccName = null;
       }
     }
 
-    const result = await pool.query(
-      `UPDATE journals SET
-        name = $1, type = $2, default_account_id = $3, default_account_name = $4
-       WHERE id = $5 RETURNING id, name, type, default_account_id, default_account_name`,
-      [name || cur.name, type || cur.type, accId, defaultAccName, id]
+    const updated = await Journal.findByIdAndUpdate(
+      id,
+      {
+        name: name || cur.name,
+        type: type || cur.type,
+        default_account_id: accId,
+        default_account_name: defaultAccName
+      },
+      { returnDocument: 'after', runValidators: true }
     );
 
-    res.json({ data: result.rows[0] });
+    res.json({ data: formatJournal(updated) });
   } catch (err) {
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to update journal' } });
   }

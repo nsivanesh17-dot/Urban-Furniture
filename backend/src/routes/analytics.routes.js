@@ -1,6 +1,7 @@
 // backend/src/routes/analytics.routes.js
 const express = require('express');
-const { pool } = require('../db');
+const mongoose = require('mongoose');
+const AnalyticAccount = require('../models/AnalyticAccount');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
@@ -9,8 +10,14 @@ router.use(authenticateToken);
 // GET /analytics
 router.get('/', async (req, res) => {
   try {
-    const result = await pool.query('SELECT id, name, type FROM analytic_accounts ORDER BY id ASC');
-    res.json({ data: result.rows });
+    const accounts = await AnalyticAccount.find().sort({ _id: 1 });
+    res.json({
+      data: accounts.map((a) => ({
+        id: a._id.toString(),
+        name: a.name,
+        type: a.type
+      }))
+    });
   } catch (err) {
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to fetch analytic accounts' } });
   }
@@ -24,11 +31,14 @@ router.post('/', requireRole('admin'), async (req, res) => {
   }
 
   try {
-    const result = await pool.query(
-      'INSERT INTO analytic_accounts (name, type) VALUES ($1, $2) RETURNING id, name, type',
-      [name, type]
-    );
-    res.status(201).json({ data: result.rows[0] });
+    const acc = await AnalyticAccount.create({ name, type });
+    res.status(201).json({
+      data: {
+        id: acc._id.toString(),
+        name: acc.name,
+        type: acc.type
+      }
+    });
   } catch (err) {
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to create analytic account' } });
   }
@@ -36,21 +46,35 @@ router.post('/', requireRole('admin'), async (req, res) => {
 
 // PUT /analytics/:id
 router.put('/:id', requireRole('admin'), async (req, res) => {
-  const id = parseInt(req.params.id);
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Analytic account not found' } });
+  }
+
   const { name, type } = req.body;
 
   try {
-    const existing = await pool.query('SELECT * FROM analytic_accounts WHERE id = $1', [id]);
-    if (existing.rows.length === 0) {
+    const cur = await AnalyticAccount.findById(id);
+    if (!cur) {
       return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Analytic account not found' } });
     }
 
-    const cur = existing.rows[0];
-    const result = await pool.query(
-      'UPDATE analytic_accounts SET name = $1, type = $2 WHERE id = $3 RETURNING id, name, type',
-      [name || cur.name, type || cur.type, id]
+    const updated = await AnalyticAccount.findByIdAndUpdate(
+      id,
+      {
+        name: name || cur.name,
+        type: type || cur.type
+      },
+      { returnDocument: 'after', runValidators: true }
     );
-    res.json({ data: result.rows[0] });
+
+    res.json({
+      data: {
+        id: updated._id.toString(),
+        name: updated.name,
+        type: updated.type
+      }
+    });
   } catch (err) {
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to update analytic account' } });
   }

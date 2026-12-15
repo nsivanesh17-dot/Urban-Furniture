@@ -1,10 +1,14 @@
 // backend/src/routes/auth.routes.js
 const express = require('express');
 const jwt = require('jsonwebtoken');
-const { pool } = require('../db');
+const User = require('../models/User');
 const { JWT_SECRET } = require('../middleware/auth');
 
 const router = express.Router();
+
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 router.post('/signup', async (req, res) => {
   const { name, login_id, email, password, role } = req.body;
@@ -16,30 +20,34 @@ router.post('/signup', async (req, res) => {
   }
 
   try {
-    const existing = await pool.query(
-      'SELECT id FROM users WHERE LOWER(login_id) = LOWER($1) OR LOWER(email) = LOWER($2)',
-      [login_id, email]
-    );
+    const loginRegex = new RegExp(`^${escapeRegExp(login_id)}$`, 'i');
+    const emailRegex = new RegExp(`^${escapeRegExp(email)}$`, 'i');
 
-    if (existing.rows.length > 0) {
+    const existing = await User.findOne({
+      $or: [{ login_id: loginRegex }, { email: emailRegex }]
+    }).select('_id');
+
+    if (existing) {
       return res.status(400).json({
         error: { code: 'VALIDATION_ERROR', message: 'Login ID or Email already exists' }
       });
     }
 
     // Role mapping: if Administrator is chosen -> 'admin'; if User is chosen -> 'user'
-    const assignedRole = (role && role.toLowerCase().includes('admin')) ? 'admin' : 'user';
+    const assignedRole = role && role.toLowerCase().includes('admin') ? 'admin' : 'user';
 
-    const insertRes = await pool.query(
-      'INSERT INTO users (name, login_id, email, password, role, contact_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, name, login_id, email, role',
-      [name, login_id, email, password, assignedRole, null]
-    );
-
-    const newUser = insertRes.rows[0];
+    const newUser = await User.create({
+      name,
+      login_id,
+      email,
+      password,
+      role: assignedRole,
+      contact_id: null
+    });
 
     res.status(201).json({
       data: {
-        id: newUser.id,
+        id: newUser._id.toString(),
         name: newUser.name,
         login_id: newUser.login_id,
         email: newUser.email,
@@ -62,23 +70,24 @@ router.post('/login', async (req, res) => {
   }
 
   try {
-    const userRes = await pool.query(
-      'SELECT * FROM users WHERE (LOWER(login_id) = LOWER($1) OR LOWER(email) = LOWER($1)) AND password = $2',
-      [login_id, password]
-    );
+    const identifierRegex = new RegExp(`^${escapeRegExp(login_id)}$`, 'i');
+    const user = await User.findOne({
+      $or: [{ login_id: identifierRegex }, { email: identifierRegex }],
+      password
+    });
 
-    const user = userRes.rows[0];
     if (!user) {
       return res.status(401).json({
         error: { code: 'UNAUTHORIZED', message: 'Invalid Login Id or Password' }
       });
     }
 
+    const userJson = user.toJSON();
     const payload = {
-      id: user.id,
-      name: user.name,
-      role: user.role,
-      contact_id: user.contact_id
+      id: userJson.id,
+      name: userJson.name,
+      role: userJson.role,
+      contact_id: userJson.contact_id
     };
 
     const token = jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
@@ -86,12 +95,7 @@ router.post('/login', async (req, res) => {
     res.status(200).json({
       data: {
         token,
-        user: {
-          id: user.id,
-          name: user.name,
-          role: user.role,
-          contact_id: user.contact_id
-        }
+        user: payload
       }
     });
   } catch (err) {
